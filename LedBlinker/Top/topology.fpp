@@ -16,7 +16,7 @@ module LedBlinker {
   # Subtopology imports
   # ----------------------------------------------------------------------
     import CdhCore.Subtopology
-    import ComCcsds.Subtopology
+    import ComCcsds.FramingSubtopology
     import DataProducts.Subtopology
     import FileHandling.Subtopology
     
@@ -30,10 +30,13 @@ module LedBlinker {
     instance rateGroupDriver
     instance systemResources
     instance linuxTimer
-    instance comDriver
+    # instance comDriver
     instance cmdSeq
     instance led
     instance gpioDriver
+    instance radioUartDriver
+    instance radioXbee
+    instance radioBufferManager
 
   # ----------------------------------------------------------------------
   # Pattern graph specifiers
@@ -80,16 +83,16 @@ module LedBlinker {
 
     connections Communications {
       # ComDriver buffer allocations
-      comDriver.allocate      -> ComCcsds.commsBufferManager.bufferGetCallee
-      comDriver.deallocate    -> ComCcsds.commsBufferManager.bufferSendIn
+      # comDriver.allocate      -> ComCcsds.commsBufferManager.bufferGetCallee
+      # comDriver.deallocate    -> ComCcsds.commsBufferManager.bufferSendIn
       
       # ComDriver <-> ComStub (Uplink)
-      comDriver.$recv                     -> ComCcsds.comStub.drvReceiveIn
-      ComCcsds.comStub.drvReceiveReturnOut -> comDriver.recvReturnIn
+      # comDriver.$recv                     -> ComCcsds.comStub.drvReceiveIn
+      # ComCcsds.comStub.drvReceiveReturnOut -> comDriver.recvReturnIn
       
       # ComStub <-> ComDriver (Downlink)
-      ComCcsds.comStub.drvSendOut      -> comDriver.$send
-      comDriver.ready         -> ComCcsds.comStub.drvConnected
+      # ComCcsds.comStub.drvSendOut      -> comDriver.$send
+      # comDriver.ready         -> ComCcsds.comStub.drvConnected
     }
 
     connections FileHandling_DataProducts {
@@ -108,6 +111,8 @@ module LedBlinker {
       rateGroup1.RateGroupMemberOut[1] -> FileHandling.fileDownlink.Run
       rateGroup1.RateGroupMemberOut[2] -> systemResources.run
       rateGroup1.RateGroupMemberOut[3] -> ComCcsds.comQueue.run
+      # Rate Group 1 (1Hz cycle) ouput is connected to led's run input
+      rateGroup1.RateGroupMemberOut[4] -> led.run
 
       # Rate group 2
       rateGroupDriver.CycleOut[Ports_RateGroups.rateGroup2] -> rateGroup2.CycleIn
@@ -120,6 +125,8 @@ module LedBlinker {
       rateGroup3.RateGroupMemberOut[2] -> DataProducts.dpBufferManager.schedIn
       rateGroup3.RateGroupMemberOut[3] -> DataProducts.dpWriter.schedIn
       rateGroup3.RateGroupMemberOut[4] -> DataProducts.dpMgr.schedIn
+      rateGroup3.RateGroupMemberOut[5] -> radioUartDriver.run
+      rateGroup3.RateGroupMemberOut[6] -> radioBufferManager.schedIn
     }
 
     connections CdhCore_cmdSeq {
@@ -130,12 +137,36 @@ module LedBlinker {
 
     # Named connection group
     connections LedBlinker {
-      # Rate Group 1 (1Hz cycle) ouput is connected to led's run input
-      rateGroup1.RateGroupMemberOut[4] -> led.run
       # led's gpioSet output is connected to gpioDriver's gpioWrite input
       led.gpioSet -> gpioDriver.gpioWrite
 
     }
+
+    # Radio connection group
+    connections Radio {
+      # Connections to the Com queue
+      # See Svc/Subtopologies/ComCcsds/docs/sdd.md for details
+      # Downlink: TM framer -> your ComInterface (radioXbee)
+      ComCcsds.framer.dataOut -> radioXbee.dataIn
+      radioXbee.dataReturnOut -> ComCcsds.framer.dataReturnIn
+      radioXbee.comStatusOut -> ComCcsds.framer.comStatusIn
+      # Uplink: your ComInterface (radioXbee) -> frame accumulator
+      radioXbee.dataOut -> ComCcsds.frameAccumulator.dataIn
+      ComCcsds.frameAccumulator.dataReturnOut -> radioXbee.dataReturnIn
+
+      # Connections to the UART driver
+      radioUartDriver.$recv -> radioXbee.recvIn
+      radioXbee.sendOut -> radioUartDriver.$send
+      radioXbee.bufferReturnOut -> radioUartDriver.recvReturnIn
+      radioUartDriver.ready -> radioXbee.readyIn
+
+      # Connections to the Buffer Manager
+      radioUartDriver.allocate -> radioBufferManager.bufferGetCallee
+      radioUartDriver.deallocate -> radioBufferManager.bufferSendIn
+
+    }
+
+  
 
 
   }
